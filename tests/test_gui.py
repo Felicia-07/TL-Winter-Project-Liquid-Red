@@ -1,14 +1,18 @@
+# ruff: noqa: I001
 import os
-
-os.environ["SDL_VIDEODRIVER"] = "dummy"
+from unittest.mock import patch
 
 import numpy as np
 import pytest
+
+os.environ["SDL_VIDEODRIVER"] = "dummy"
+
 sdl2 = pytest.importorskip("sdl2")
 
-from LiquidRed.camera import Camera
-from LiquidRed.grid import Renderer
-from LiquidRed.gui import Window
+# noqa: I001
+from LiquidRed.camera import Camera  # noqa: E402
+from LiquidRed.grid import Renderer  # noqa: E402
+from LiquidRed.gui import Window  # noqa: E402
 
 @pytest.fixture
 def window():
@@ -86,3 +90,14 @@ def test_overlay_preserves_palette_outside_hud(window):
     renderer.clear_grid()
     renderer.grid[:] = "@"
     np.testing.assert_array_equal(window.to_rgb(), scene)
+
+
+def test_tick_returns_elapsed_time(window):
+    with patch("LiquidRed.gui.time.perf_counter") as mock_time:
+        mock_time.side_effect = [10.0, 10.05]
+
+        window._t0 = 10.0
+        dt = window.tick()
+
+    assert dt == pytest.approx(0.05)
+    assert window._t0 == 10.05

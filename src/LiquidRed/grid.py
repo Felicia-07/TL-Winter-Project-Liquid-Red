@@ -499,10 +499,11 @@ class Renderer:
             char = "#"
 
         inv_area = 1.0 / area
-        z = e1 * v1.z
-        z += e2 * v2.z
-        z += e3 * v3.z
-        z *= inv_area
+        inv_z = e1 / v1.z
+        inv_z += e2 / v2.z
+        inv_z += e3 / v3.z
+        inv_z *= inv_area
+        z = 1.0 / inv_z
 
         if self.overlay_mask is not None:
             visible = inside

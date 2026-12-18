@@ -167,6 +167,24 @@ class Camera:
         half_hfov_rad = np.radians(self._fov) / 2.0
         return 2.0 * float(np.degrees(np.arctan(np.tan(half_hfov_rad) / aspect_ratio)))
 
+    def horizon_row(self, canvas_height, focal_px):
+        """
+        Calculate the screen row of the horizon for the current camera pitch.
+
+        Parameters
+        ----------
+        canvas_height : int
+            Canvas height in pixels.
+        focal_px : float
+            Vertical focal length in pixels.
+        """
+        if canvas_height <= 0:
+            raise ValueError("canvas_height must be positive")
+        if focal_px <= 0:
+            raise ValueError("focal_px must be positive")
+
+        return canvas_height / 2.0 - focal_px * np.tan(self.pitch_angle)
+
     def look_at(self, target):
         """
         Aim the camera so that ``target`` projects to the center of the screen.
@@ -310,6 +328,7 @@ class Camera:
 
         if "j" in pressed and self.jump == 0:
             self.jump = now
+
 
 
 class FlyController:

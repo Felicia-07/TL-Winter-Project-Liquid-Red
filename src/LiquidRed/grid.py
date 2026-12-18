@@ -349,6 +349,55 @@ class Renderer:
         self.color_mask.fill(background is not None)
         self.overlay_mask = None
 
+    def draw_sky(self, stops=None, horizon=True):
+        """
+        Fill the color buffer with a vertical sky gradient.
+
+        Parameters
+        ----------
+        stops : list of tuple, optional
+            Gradient stops as (position, RGB color) pairs.
+        horizon : bool, optional
+            Anchor the gradient to the camera's horizon.
+        """
+        if stops is None:
+            stops = [
+                (0.0, (30, 80, 160)),
+                (0.5, (100, 170, 220)),
+                (1.0, (200, 220, 240)),
+            ]
+
+        stops = sorted(stops, key=lambda stop: stop[0])
+
+        if len(stops) < 2:
+            raise ValueError("At least two gradient stops are required")
+
+        rows = np.arange(self.canvas_height, dtype=float)
+
+        if horizon:
+            fov_deg = self.camera.effective_fov(self.canvas_width)
+            focal_px = (self.canvas_width / 2.0) / np.tan(
+                np.radians(fov_deg) / 2.0
+            )
+            horizon_row = self.camera.horizon_row(
+                self.canvas_height, focal_px
+            )
+            positions = (rows - horizon_row) / self.canvas_height + 0.5
+        else:
+            positions = rows / max(self.canvas_height - 1, 1)
+
+        positions = np.clip(positions, 0.0, 1.0)
+
+        stop_positions = np.array([stop[0] for stop in stops])
+        colors = np.array([stop[1] for stop in stops], dtype=float)
+
+        for channel in range(3):
+            self.color[:, :, channel] = np.interp(
+                positions[:, None], stop_positions, colors[:, channel]
+            ).astype(np.uint8)
+
+        self.color_mask[:] = True
+
     def begin_overlay(self):
         """
         Start drawing the HUD over the finished 3D scene.

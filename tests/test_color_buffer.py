@@ -197,5 +197,43 @@ class TestColorBuffer(unittest.TestCase):
                 old_triangle_coverage(width, height, *projected),
             )
 
+    def test_draw_sky_fills_color_buffer_with_gradient(self):
+        r = make_renderer(64, 48)
+        stops = [
+            (0.0, (0, 0, 255)),
+            (0.5, (0, 255, 0)),
+            (1.0, (255, 0, 0)),
+        ]
+
+        r.draw_sky(stops=stops, horizon=False)
+
+        np.testing.assert_array_equal(r.color[0, 0], (0, 0, 255))
+        np.testing.assert_array_equal(r.color[47, 0], (255, 0, 0))
+        self.assertTrue(r.color_mask.all())
+
+
+    def test_draw_sky_does_not_modify_depth_buffer(self):
+        r = make_renderer()
+        original_depth = r.z_buffer.copy()
+
+        r.draw_sky()
+
+        np.testing.assert_array_equal(r.z_buffer, original_depth)
+
+
+    def test_horizon_row_matches_distant_point_projection(self):
+        r = make_renderer(160, 80)
+        r.camera.pitch_angle = 0.2
+
+        fov_deg = r.camera.effective_fov(r.canvas_width)
+        focal_px = (r.canvas_width / 2.0) / np.tan(
+            np.radians(fov_deg) / 2.0
+        )
+
+        expected_row = r.camera.horizon_row(r.canvas_height, focal_px)
+        distant_point = r.plot_point(Point3d(0, 0, 1_000_000))
+
+        self.assertAlmostEqual(expected_row, distant_point.y, delta=1.0)
+
 if __name__ == "__main__":
     unittest.main()

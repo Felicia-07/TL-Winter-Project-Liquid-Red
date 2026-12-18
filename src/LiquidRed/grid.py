@@ -477,10 +477,7 @@ class Renderer:
             (xs - v3.x) * (v1.y - v3.y)
             - (ys - v3.y) * (v1.x - v3.x)
         )
-        e3 = (
-            (xs - v1.x) * (v2.y - v1.y)
-            - (ys - v1.y) * (v2.x - v1.x)
-        )
+        e3 = area - e1 - e2
 
         if area > 0:
             inside = (
@@ -498,11 +495,17 @@ class Renderer:
         if char is None and color is None:
             char = "#"
 
-        inv_area = 1.0 / area
-        inv_z = e1 / v1.z
-        inv_z += e2 / v2.z
-        inv_z += e3 / v3.z
-        inv_z *= inv_area
+        inv_z1 = 1.0 / v1.z
+        inv_z2 = 1.0 / v2.z
+        inv_z3 = 1.0 / v3.z
+
+        inv_z1 = (inv_z1 - inv_z3) / area
+        inv_z2 = (inv_z2 - inv_z3) / area
+
+        inv_z = e1 * inv_z1
+        inv_z += e2 * inv_z2
+        inv_z += inv_z3
+
         z = 1.0 / inv_z
 
         if self.overlay_mask is not None:

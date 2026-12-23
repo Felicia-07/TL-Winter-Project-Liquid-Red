@@ -164,3 +164,73 @@ def test_minimap_rejects_invalid_points(renderer, points):
 def test_minimap_rejects_invalid_markers(renderer, marker):
     with pytest.raises(ValueError, match="marker"):
         renderer.draw_minimap([(0, 0), (2, 2)], 0, 0, 8, 6, [marker])
+
+
+@pytest.mark.parametrize(
+    ("text", "scale", "expected"),
+    [("", 1, 0), ("A", 1, 3), ("HELLO", 1, 19), ("LAP 1/3", 2, 54)],
+)
+def test_text_width(renderer, text, scale, expected):
+    assert renderer.text_width(text, scale) == expected
+
+
+@pytest.mark.parametrize("scale", [0, -1, 1.5, True])
+def test_text_width_rejects_invalid_scale(renderer, scale):
+    with pytest.raises(ValueError, match="scale"):
+        renderer.text_width("HELLO", scale)
+
+
+def test_text_width_rejects_unsupported_characters(renderer):
+    with pytest.raises(ValueError, match="Unsupported character"):
+        renderer.text_width("HELLO?")
+
+
+def test_draw_text_renders_a_glyph(renderer):
+    renderer.draw_text(2, 1, "A", color=FILL)
+
+    expected = np.zeros_like(renderer.color)
+    expected[1, 3] = FILL
+    expected[2, 2] = FILL
+    expected[2, 4] = FILL
+    expected[3, 2:5] = FILL
+    expected[4, 2] = FILL
+    expected[4, 4] = FILL
+    expected[5, 2] = FILL
+    expected[5, 4] = FILL
+
+    np.testing.assert_array_equal(renderer.color, expected)
+
+@pytest.mark.parametrize(
+    ("anchor", "x", "expected_left"),
+    [("left", 2, 2), ("center", 6, 5), ("right", 8, 5)],
+)
+def test_draw_text_respects_anchor(renderer, anchor, x, expected_left):
+    renderer.draw_text(x, 1, "A", color=FILL, anchor=anchor)
+
+    rows, cols = np.where(renderer.color_mask)
+    assert cols.min() == expected_left
+    assert cols.max() == expected_left + 2
+
+
+def test_draw_text_draws_shadow_behind_foreground(renderer):
+    renderer.draw_text(2, 1, "A", color=FILL, shadow=TRACK)
+
+    np.testing.assert_array_equal(renderer.color[3, 5], TRACK)
+    np.testing.assert_array_equal(renderer.color[3, 3], FILL)
+
+
+def test_draw_text_clips_at_screen_edges(renderer):
+    renderer.draw_text(-2, -2, "A", color=FILL)
+    renderer.draw_text(100, 100, "A", color=TRACK)
+
+    assert renderer.color_mask.any()
+    assert not renderer.color_mask[-1, -1]
+    assert not renderer.color_mask[0, -1]
+    assert not renderer.color_mask[-1, 0]
+
+
+def test_draw_text_does_not_modify_depth_buffer(renderer):
+    renderer.z_buffer[:] = 5
+    renderer.draw_text(1, 1, "HELLO", color=FILL, shadow=TRACK)
+
+    assert (renderer.z_buffer == 5).all()

@@ -10,6 +10,7 @@ from .objects import Cube as Cube
 from .objects import Edge as Edge
 from .objects import Object as Object
 from .particles import ParticleEmitter as ParticleEmitter
+from .transform import Transform
 
 
 def __getattr__(name):

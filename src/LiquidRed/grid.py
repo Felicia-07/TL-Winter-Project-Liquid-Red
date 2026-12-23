@@ -12,6 +12,56 @@ import numpy as np
 
 from .geometry import Point3d, compute_surface_normal, get_lambert_char, point_position_wrt_line
 from .light import Light
+from .transform import Transform, transform_normals, transform_points
+
+# 3x5 bitmap font. Each string represents five rows of three pixels.
+_FONT_3X5 = {
+    "A": ("010", "101", "111", "101", "101"),
+    "B": ("110", "101", "110", "101", "110"),
+    "C": ("011", "100", "100", "100", "011"),
+    "D": ("110", "101", "101", "101", "110"),
+    "E": ("111", "100", "110", "100", "111"),
+    "F": ("111", "100", "110", "100", "100"),
+    "G": ("011", "100", "101", "101", "011"),
+    "H": ("101", "101", "111", "101", "101"),
+    "I": ("111", "010", "010", "010", "111"),
+    "J": ("001", "001", "001", "101", "010"),
+    "K": ("101", "101", "110", "101", "101"),
+    "L": ("100", "100", "100", "100", "111"),
+    "M": ("101", "111", "111", "101", "101"),
+    "N": ("101", "111", "111", "111", "101"),
+    "O": ("010", "101", "101", "101", "010"),
+    "P": ("110", "101", "110", "100", "100"),
+    "Q": ("010", "101", "101", "111", "011"),
+    "R": ("110", "101", "110", "101", "101"),
+    "S": ("011", "100", "010", "001", "110"),
+    "T": ("111", "010", "010", "010", "010"),
+    "U": ("101", "101", "101", "101", "111"),
+    "V": ("101", "101", "101", "101", "010"),
+    "W": ("101", "101", "111", "111", "101"),
+    "X": ("101", "101", "010", "101", "101"),
+    "Y": ("101", "101", "010", "010", "010"),
+    "Z": ("111", "001", "010", "100", "111"),
+    "0": ("111", "101", "101", "101", "111"),
+    "1": ("010", "110", "010", "010", "111"),
+    "2": ("110", "001", "010", "100", "111"),
+    "3": ("110", "001", "010", "001", "110"),
+    "4": ("101", "101", "111", "001", "001"),
+    "5": ("111", "100", "110", "001", "110"),
+    "6": ("011", "100", "110", "101", "010"),
+    "7": ("111", "001", "010", "010", "010"),
+    "8": ("010", "101", "010", "101", "010"),
+    "9": ("010", "101", "011", "001", "110"),
+    ":": ("000", "010", "000", "010", "000"),
+    ".": ("000", "000", "000", "000", "010"),
+    "/": ("001", "001", "010", "100", "100"),
+    "-": ("000", "000", "111", "000", "000"),
+    "!": ("010", "010", "010", "000", "010"),
+    " ": ("000", "000", "000", "000", "000"),
+}
+
+# Darkest lit character of the shading ramp; blob shadows use it on the character path.
+_DARKEST_CHAR = get_lambert_char(0.0)
 
 
 def _is_finite_point(point: Point3d) -> bool:
@@ -582,6 +632,76 @@ class Renderer:
         ).clip(0, 255).astype(np.uint8)
 
         return result
+    def text_width(self, text, scale=1):
+        """Return the pixel width of text rendered with the 3x5 font."""
+        if not isinstance(text, str):
+            raise TypeError("text must be a string")
+        if isinstance(scale, (bool, np.bool_)) or not isinstance(scale, (int, np.integer)):
+            raise ValueError("scale must be a positive integer")
+        if scale <= 0:
+            raise ValueError("scale must be a positive integer")
+
+        text = text.upper()
+        for char in text:
+            if char not in _FONT_3X5:
+                raise ValueError(f"Unsupported character: {char!r}")
+
+        if not text:
+            return 0
+
+        return (len(text) * 4 - 1) * scale
+
+    def draw_text(
+        self,
+        x,
+        y,
+        text,
+        color=(255, 255, 255),
+        scale=1,
+        shadow=None,
+        anchor="left",
+    ):
+        """
+        Draw 3x5 bitmap text directly onto the RGB overlay.
+
+        x, y specify the text position. The anchor can be left, center, or right.
+        Shadow, when provided, is drawn one scaled pixel down and right.
+        """
+        width = self.text_width(text, scale)
+
+        if anchor not in ("left", "center", "right"):
+            raise ValueError("anchor must be 'left', 'center', or 'right'")
+
+        if anchor == "center":
+            x -= width // 2
+        elif anchor == "right":
+            x -= width
+
+        text = text.upper()
+
+        # Draw the shadow first so the foreground covers it.
+        for shadow_pass, draw_color in ((True, shadow), (False, color)):
+            if draw_color is None:
+                continue
+
+            offset = scale if shadow_pass else 0
+            cursor_x = x
+
+            for char in text:
+                glyph = _FONT_3X5[char]
+
+                for row, bits in enumerate(glyph):
+                    for col, bit in enumerate(bits):
+                        if bit == "1":
+                            self.draw_rect(
+                                cursor_x + col * scale + offset,
+                                y + row * scale + offset,
+                                scale,
+                                scale,
+                                draw_color,
+                            )
+
+                cursor_x += 4 * scale
 
     def to_image(self):
         """
@@ -1150,13 +1270,14 @@ class Renderer:
 
     
     def draw_mesh(
-    self,
-    mesh,
-    position=(0, 0, 0),
-    color=None,
-    shading="flat",
-    cull="none"
-):
+        self,
+        mesh,
+        position=None,
+        color=None,
+        shading="flat",
+        cull="none",
+        transform=None,
+    ):
         """
         Render an indexed mesh using vectorized vertex transformation,
         shared perspective projection and near-plane clipping.
@@ -1173,8 +1294,10 @@ class Renderer:
         mesh : Mesh
             Indexed triangular mesh with vertices, faces,
             cached face normals and optional RGB colors.
-        position : tuple of float, optional
-            World-space translation offset (x, y, z).
+        position : tuple of float or Transform, optional
+            World-space translation offset ``(x, y, z)``. A :class:`Transform`
+            may also be passed here directly. Defaults to ``(0, 0, 0)`` when
+            neither ``position`` nor ``transform`` is provided.
         color : tuple of int, optional
             RGB override for the entire mesh. If None, the mesh's
             per-mesh or per-face colors are used. If neither exists,
@@ -1183,6 +1306,9 @@ class Renderer:
             Shading mode. Currently supports "flat".
         cull : str, optional
             Culling mode. Currently supports "none".
+        transform : Transform, optional
+            Model :class:`Transform` applied via ``world_matrix()`` (including
+            any parent chain). Cannot be combined with ``position``.
 
         Returns
         -------
@@ -1195,8 +1321,8 @@ class Renderer:
         Near-plane clipping uses the renderer's configurable near
         distance and preserves the original triangle's shading.
 
-        General model transformations and back-face culling will
-        be integrated when their corresponding features land.
+        Back-face culling will be integrated when its corresponding
+        feature lands.
         """
 
         # Validate supported rendering modes.
@@ -1211,6 +1337,17 @@ class Renderer:
                 "Back-face culling is not yet supported"
             )
 
+        if transform is not None and position is not None:
+            raise ValueError("Pass either transform or position, not both")
+
+        if isinstance(position, Transform):
+            transform = position
+            position = None
+        elif transform is not None and not isinstance(transform, Transform):
+            raise TypeError(
+                f"transform must be a Transform or None, got {type(transform).__name__}"
+            )
+
         if len(mesh.faces) == 0:
             return
 
@@ -1218,10 +1355,16 @@ class Renderer:
         # 1. Model space -> World space
         # --------------------------------------------------
 
-        # (#15): Replace with the general Transform system.
-        world_vertices = mesh.vertices + np.asarray(
-            position, dtype=float
-        )
+        if transform is not None:
+            model_matrix = transform.world_matrix()
+            world_vertices = transform_points(model_matrix, mesh.vertices)
+            world_normals = transform_normals(model_matrix, mesh.face_normals)
+        else:
+            offset = (0.0, 0.0, 0.0) if position is None else position
+            world_vertices = mesh.vertices + np.asarray(
+                offset, dtype=float
+            )
+            world_normals = mesh.face_normals
 
         # --------------------------------------------------
         # 2. World space -> Camera space
@@ -1288,7 +1431,7 @@ class Renderer:
 
         diffuse = np.maximum(
             0.0,
-            mesh.face_normals @ light_dir
+            world_normals @ light_dir
         )
 
         intensities = np.clip(
@@ -1602,3 +1745,155 @@ class Renderer:
         self.draw_triangle(bottom_left, bottom_right, top_right, char=char, color=color)
         self.draw_triangle(bottom_left, top_right, top_left, char=char, color=color)
         return True
+
+    def _shadow_coverage(self, triangles):
+        """
+        Find the pixels that world-space ``triangles`` cover and that are in front of a surface.
+
+        The triangles go through the normal ``draw_triangle`` path (near-plane clipping and
+        perspective-correct depth) but into scratch buffers, so the frame is left untouched.
+        A small depth bias stops the shadow from z-fighting with the ground it lies on, and
+        pixels where nothing has been drawn yet (infinite depth) are never covered.
+
+        Parameters
+        ----------
+        triangles : iterable of tuple of Point3d
+            Triangles in world space.
+
+        Returns
+        -------
+        np.ndarray
+            Boolean array of shape ``(canvas_height, canvas_width)``.
+        """
+        depth = self.z_buffer
+        scratch_depth = np.where(np.isfinite(depth), depth * (1.0 + 1e-4) + 1e-4, -np.inf)
+        scratch_grid = np.full(self.grid.shape, " ", dtype="<U1")
+        saved = (self.grid, self.color_mask, self.z_buffer, self.overlay_mask)
+        self.grid, self.color_mask, self.z_buffer, self.overlay_mask = (
+            scratch_grid,
+            np.zeros(self.grid.shape, dtype=bool),
+            scratch_depth,
+            None,
+        )
+        try:
+            for triangle in triangles:
+                self.draw_triangle(*triangle, char="*")  # "#" would skip the depth test
+        finally:
+            self.grid, self.color_mask, self.z_buffer, self.overlay_mask = saved
+        return scratch_grid != " "
+
+    def _darken(self, covered, factor):
+        """
+        Darken the pixels in ``covered``.
+
+        Pixels with an RGB color have it multiplied by ``factor``. Pixels shown through the
+        character palette get the darkest lit character instead.
+        """
+        rgb = covered & self.color_mask
+        if rgb.any():
+            self.color[rgb] = np.rint(self.color[rgb] * factor).astype(np.uint8)
+        plain = covered & ~self.color_mask
+        if plain.any():
+            self.grid[plain] = _DARKEST_CHAR
+
+    def draw_shadow(self, position, size, ground_y=0.0, darkness=0.5, shape="disc", soft=True, segments=16):
+        """
+        Draw a blob shadow on the ground plane below an object.
+
+        Call it right after drawing the ground and before drawing objects. The shadow
+        darkens what is already on the ground: RGB pixels are multiplied by
+        ``1 - darkness`` and character-palette pixels get the darkest shade. It is depth
+        tested against what has been drawn so far, so nearer surfaces hide it, and it
+        never writes to the depth buffer, so objects drawn afterwards still cover it.
+
+        Parameters
+        ----------
+        position : Point3d or sequence of 3 floats
+            World-space position of the object. Only ``x`` and ``z`` are used; the shadow
+            is placed at ``y = ground_y``.
+        size : float
+            Width of the shadow in world units (diameter of the disc, side of the square).
+            Must be positive and finite.
+        ground_y : float, optional
+            Height of the ground plane. Default is ``0``.
+        darkness : float, optional
+            Between ``0`` (no shadow) and ``1`` (black). Default is ``0.5``.
+        shape : {"disc", "quad"}, optional
+            A round blob or a flat square. Default is ``"disc"``.
+        soft : bool, optional
+            For discs, draw a lighter outer ring so the edge fades. The center gets the
+            full ``darkness``. Ignored for ``"quad"``. Default is ``True``.
+        segments : int, optional
+            Corners of the disc polygon, at least 3. Default is ``16``.
+
+        Returns
+        -------
+        int
+            Number of pixels that were darkened.
+
+        Raises
+        ------
+        ValueError
+            If an argument is invalid.
+        """
+        if shape not in ("disc", "quad"):
+            raise ValueError(f"shape must be 'disc' or 'quad', got {shape!r}")
+        if isinstance(size, (bool, np.bool_)) or not isinstance(size, Real) or not isfinite(size) or size <= 0:
+            raise ValueError(f"size must be a positive finite number, got {size!r}")
+        if isinstance(ground_y, (bool, np.bool_)) or not isinstance(ground_y, Real) or not isfinite(ground_y):
+            raise ValueError(f"ground_y must be a finite number, got {ground_y!r}")
+        if (
+            isinstance(darkness, (bool, np.bool_))
+            or not isinstance(darkness, Real)
+            or not isfinite(darkness)
+            or not 0.0 <= darkness <= 1.0
+        ):
+            raise ValueError(f"darkness must be between 0 and 1, got {darkness!r}")
+        if isinstance(segments, (bool, np.bool_)) or int(segments) != segments or segments < 3:
+            raise ValueError(f"segments must be an integer of at least 3, got {segments!r}")
+        if isinstance(position, Point3d):
+            cx, cz = position.x, position.z
+            finite = isfinite(position.x) and isfinite(position.y) and isfinite(position.z)
+        else:
+            if len(position) != 3:
+                raise ValueError("position must be a Point3d or have 3 coordinates (x, y, z)")
+            cx, cz = float(position[0]), float(position[2])
+            finite = all(isfinite(float(v)) for v in position)
+        if not finite:
+            raise ValueError(f"position must be finite, got {position!r}")
+        if darkness == 0.0:
+            return 0
+
+        half = size / 2.0
+        center = Point3d(cx, ground_y, cz)
+
+        def disc(radius):
+            angles = np.linspace(0.0, 2.0 * np.pi, int(segments), endpoint=False)
+            ring = [Point3d(cx + radius * np.cos(a), ground_y, cz + radius * np.sin(a)) for a in angles]
+            return [(center, ring[i], ring[(i + 1) % len(ring)]) for i in range(len(ring))]
+
+        full = 1.0 - darkness
+        if shape == "quad":
+            corners = [
+                Point3d(cx - half, ground_y, cz - half),
+                Point3d(cx + half, ground_y, cz - half),
+                Point3d(cx + half, ground_y, cz + half),
+                Point3d(cx - half, ground_y, cz + half),
+            ]
+            c0, c1, c2, c3 = corners
+            covered = self._shadow_coverage([(c0, c1, c2), (c0, c2, c3)])
+            self._darken(covered, full)
+            return int(covered.sum())
+
+        if not soft:
+            covered = self._shadow_coverage(disc(half))
+            self._darken(covered, full)
+            return int(covered.sum())
+
+        # Two layers whose factors multiply to ``1 - darkness`` in the middle.
+        layer = full**0.5
+        outer = self._shadow_coverage(disc(half))
+        inner = self._shadow_coverage(disc(half * 0.6))
+        self._darken(outer, layer)
+        self._darken(inner, layer)
+        return int(outer.sum())

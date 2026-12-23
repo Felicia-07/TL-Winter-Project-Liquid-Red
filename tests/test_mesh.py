@@ -32,6 +32,24 @@ def test_mesh_stores_owned_arrays_and_caches_unit_normals(triangle):
         mesh.vertices = vertices
 
 
+def test_mesh_caches_bounding_sphere(triangle):
+    vertices, faces = triangle
+    mesh = Mesh(vertices, faces)
+
+    np.testing.assert_allclose(mesh._bounds_center, [1.0, 1.5, 0.0])
+    assert mesh._bounds_radius == pytest.approx(np.sqrt(3.25))
+
+    with pytest.raises(ValueError):
+        mesh._bounds_center[0] = 10.0
+
+
+def test_empty_mesh_has_zero_radius_bounding_sphere():
+    mesh = Mesh(np.empty((0, 3)), np.empty((0, 3), dtype=int))
+
+    np.testing.assert_array_equal(mesh._bounds_center, [0.0, 0.0, 0.0])
+    assert mesh._bounds_radius == 0.0
+
+
 def test_integer_vertices_and_unsigned_indices_are_supported():
     mesh = Mesh([[0, 0, 0], [1, 0, 0], [0, 1, 0]], np.array([[0, 1, 2]], dtype=np.uint32))
     np.testing.assert_array_equal(mesh.face_normals, [[0, 0, 1]])

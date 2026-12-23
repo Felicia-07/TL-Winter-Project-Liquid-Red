@@ -1267,8 +1267,34 @@ class Renderer:
             depth_test=depth_test
         )
 
+    def _mesh_is_outside_frustum(self, mesh, model_matrix, offset):
+        """Return whether the mesh's bounding sphere is outside the view frustum."""
+        if model_matrix is not None:
+            world_center = transform_points(
+                model_matrix,
+                mesh._bounds_center,
+            )
+            linear_scale = np.linalg.norm(
+                model_matrix[:3, :3],
+                ord=2,
+            )
+            sphere_radius = mesh._bounds_radius * linear_scale
+        else:
+            world_center = mesh._bounds_center + offset
+            sphere_radius = mesh._bounds_radius
 
-    
+        camera_center = self._world_to_camera_batch(
+            np.asarray(world_center).reshape(1, 3)
+        )[0]
+
+        return not self.camera.can_see(
+            camera_center,
+            sphere_radius,
+            canvas_width=self.canvas_width,
+            canvas_height=self.canvas_height,
+            near=self.near,
+        )
+
     def draw_mesh(
         self,
         mesh,
@@ -1352,22 +1378,35 @@ class Renderer:
             return
 
         # --------------------------------------------------
-        # 1. Model space -> World space
+        # 1. Whole-mesh view-frustum culling
         # --------------------------------------------------
 
         if transform is not None:
             model_matrix = transform.world_matrix()
+            offset = None
+        else:
+            model_matrix = None
+            offset = np.asarray(
+                (0.0, 0.0, 0.0) if position is None else position,
+                dtype=float,
+            )
+
+        if self._mesh_is_outside_frustum(mesh, model_matrix, offset):
+            return
+
+        # --------------------------------------------------
+        # 2. Model space -> World space
+        # --------------------------------------------------
+
+        if transform is not None:
             world_vertices = transform_points(model_matrix, mesh.vertices)
             world_normals = transform_normals(model_matrix, mesh.face_normals)
         else:
-            offset = (0.0, 0.0, 0.0) if position is None else position
-            world_vertices = mesh.vertices + np.asarray(
-                offset, dtype=float
-            )
+            world_vertices = mesh.vertices + offset
             world_normals = mesh.face_normals
 
         # --------------------------------------------------
-        # 2. World space -> Camera space
+        # 3. World space -> Camera space
         # --------------------------------------------------
 
         camera_vertices = self._world_to_camera_batch(
@@ -1375,7 +1414,7 @@ class Renderer:
         )
 
         # --------------------------------------------------
-        # 3. Classify vertices relative to the near plane
+        # 4. Classify vertices relative to the near plane
         # --------------------------------------------------
 
         near = self.near
@@ -1391,7 +1430,7 @@ class Renderer:
             return
 
         # --------------------------------------------------
-        # 4. Vectorized perspective projection
+        # 5. Vectorized perspective projection
         # --------------------------------------------------
 
         # Preserve the original vertex indexing.
@@ -1419,7 +1458,7 @@ class Renderer:
         projection_cache = None
 
         # --------------------------------------------------
-        # 5. Calculate flat Lambert lighting
+        # 6. Calculate flat Lambert lighting
         # --------------------------------------------------
 
         # Translation does not change surface normals.
@@ -1441,7 +1480,7 @@ class Renderer:
         )
 
         # --------------------------------------------------
-        # 6. Iterate over indexed triangular faces
+        # 7. Iterate over indexed triangular faces
         # --------------------------------------------------
 
         for i, face in enumerate(mesh.faces):
@@ -1522,7 +1561,7 @@ class Renderer:
                     )
 
             # --------------------------------------------------
-            # 7. Resolve base face color
+            # 8. Resolve base face color
             # --------------------------------------------------
 
             intensity = intensities[i]
@@ -1543,7 +1582,7 @@ class Renderer:
                 face_color = mesh.colors[i]
 
             # --------------------------------------------------
-            # 8. Apply flat Lambert shading
+            # 9. Apply flat Lambert shading
             # --------------------------------------------------
 
             char = None
@@ -1583,7 +1622,7 @@ class Renderer:
                 )
 
             # --------------------------------------------------
-            # 9. Rasterize the resulting triangles
+            # 10. Rasterize the resulting triangles
             # --------------------------------------------------
 
             # A face may now generate zero, one or two triangles.

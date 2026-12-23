@@ -127,6 +127,8 @@ class Mesh:
     normals: np.ndarray | None = field(default=None, repr=False)
     colors: np.ndarray | None = field(default=None, repr=False)
     _face_normals: np.ndarray = field(init=False, repr=False)
+    _bounds_center: np.ndarray = field(init=False, repr=False)
+    _bounds_radius: float = field(init=False, repr=False)
 
     def __post_init__(self):
         vertices = _real_triples(self.vertices, "vertices")
@@ -163,16 +165,39 @@ class Mesh:
         edge_two = _scaled_vectors(edges[:, 1])
         face_normals = _unit_vectors(np.cross(edge_one, edge_two))
 
+        if len(vertices):
+            bounds_min = np.min(vertices, axis=0)
+            bounds_max = np.max(vertices, axis=0)
+            bounds_center = (bounds_min + bounds_max) / 2.0
+            offsets = vertices - bounds_center
+            scales = np.max(np.abs(offsets), axis=1)
+
+            with np.errstate(over="ignore", under="ignore"):
+                scaled_offsets = np.divide(
+                    offsets,
+                    scales[:, None],
+                    out=np.zeros_like(offsets),
+                    where=scales[:, None] != 0,
+                )
+                scaled_lengths = np.linalg.norm(scaled_offsets, axis=1)
+                bounds_radius = float(np.max(scales * scaled_lengths))
+        else:
+            bounds_center = np.zeros(3, dtype=np.float64)
+            bounds_radius = 0.0
+
         for name, array in (
             ("vertices", vertices),
             ("faces", faces),
             ("normals", normals),
             ("colors", colors),
             ("_face_normals", face_normals),
+            ("_bounds_center", bounds_center),
         ):
             if array is not None:
                 array.setflags(write=False)
             object.__setattr__(self, name, array)
+
+        object.__setattr__(self, "_bounds_radius", bounds_radius)
 
     @property
     def face_normals(self):

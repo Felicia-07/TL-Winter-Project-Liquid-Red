@@ -168,6 +168,86 @@ class Camera:
         half_hfov_rad = np.radians(self._fov) / 2.0
         return 2.0 * float(np.degrees(np.arctan(np.tan(half_hfov_rad) / aspect_ratio)))
 
+    def can_see(
+        self,
+        center,
+        radius,
+        *,
+        canvas_width,
+        canvas_height,
+        near,
+    ):
+        """
+        Check whether a camera-space bounding sphere intersects the view frustum.
+
+        Parameters
+        ----------
+        center : array-like of float
+            Bounding sphere center in camera-space coordinates (x, y, z).
+        radius : float
+            Bounding sphere radius.
+        canvas_width : int
+            Renderer canvas width in pixels.
+        canvas_height : int
+            Renderer canvas height in pixels.
+        near : float
+            Near-plane distance.
+
+        Returns
+        -------
+        bool
+            False if the sphere is completely outside the frustum,
+            otherwise True.
+        """
+        radius = float(radius)
+
+        if radius < 0:
+            raise ValueError("radius must be non-negative")
+
+        if canvas_width <= 0 or canvas_height <= 0:
+            raise ValueError("Canvas dimensions must be positive")
+
+        if near <= 0:
+            raise ValueError("near must be positive")
+
+        center = np.asarray(center, dtype=float)
+
+        if center.shape != (3,):
+            raise ValueError("center must contain exactly three coordinates")
+
+        # Conservatively keep objects with non-finite bounds.
+        if not np.all(np.isfinite(center)) or not np.isfinite(radius):
+            return True
+
+        x, y, z = center
+
+        # Entire sphere is behind the near plane.
+        if z + radius < near:
+            return False
+
+        half_hfov = np.radians(
+            self.effective_fov(canvas_width)
+        ) / 2.0
+
+        aspect_ratio = canvas_width / canvas_height
+        half_vfov = np.arctan(
+            np.tan(half_hfov) / aspect_ratio
+        )
+
+        sin_h = np.sin(half_hfov)
+        cos_h = np.cos(half_hfov)
+        sin_v = np.sin(half_vfov)
+        cos_v = np.cos(half_vfov)
+
+        # Reject spheres completely outside the horizontal or vertical planes.
+        if abs(x) * cos_h - z * sin_h > radius:
+            return False
+
+        if abs(y) * cos_v - z * sin_v > radius:
+            return False
+
+        return True
+
     def horizon_row(self, canvas_height, focal_px):
         """
         Calculate the screen row of the horizon for the current camera pitch.

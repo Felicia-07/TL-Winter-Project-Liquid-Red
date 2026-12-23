@@ -214,5 +214,43 @@ class TestCameraFovAndLookAt(unittest.TestCase):
             cam.fov = -10
 
 
+class TestCameraFrustumCulling(unittest.TestCase):
+    def setUp(self):
+        self.camera = Camera(position=(0, 0, 0), fov=90)
+        self.width = 160
+        self.height = 80
+        self.near = 0.1
+
+    def can_see(self, center, radius=0.5):
+        return self.camera.can_see(
+            center,
+            radius,
+            canvas_width=self.width,
+            canvas_height=self.height,
+            near=self.near,
+        )
+
+    def test_sphere_in_front_of_camera_is_visible(self):
+        self.assertTrue(self.can_see((0, 0, 10)))
+
+    def test_sphere_outside_horizontal_frustum_is_not_visible(self):
+        self.assertFalse(self.can_see((15, 0, 10), radius=0.5))
+
+    def test_sphere_outside_vertical_frustum_is_not_visible(self):
+        self.assertFalse(self.can_see((0, 8, 10), radius=0.5))
+
+    def test_sphere_behind_near_plane_is_not_visible(self):
+        self.assertFalse(self.can_see((0, 0, -1), radius=0.5))
+
+    def test_sphere_intersecting_near_plane_is_visible(self):
+        self.assertTrue(self.can_see((0, 0, 0.2), radius=0.2))
+
+    def test_sphere_intersecting_horizontal_edge_is_visible(self):
+        self.assertTrue(self.can_see((10.2, 0, 10), radius=0.5))
+
+    def test_sphere_intersecting_vertical_edge_is_visible(self):
+        self.assertTrue(self.can_see((0, 5.2, 10), radius=0.5))
+
+
 if __name__ == "__main__":
     unittest.main()

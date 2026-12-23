@@ -291,20 +291,24 @@ class Window:
         """
         color = getattr(self.renderer, "color", None)
         mask = getattr(self.renderer, "color_mask", None)
-        if color is not None and (mask is None or mask.all()):
-            return color.copy()
 
-        # '<U1' stores one uint32 code point per cell, so a view gives the ordinals without a copy
-        codes = self.renderer.grid.view(np.uint32)
         if color is None:
-            return self.lut[np.minimum(codes, 127)]
+            codes = self.renderer.grid.view(np.uint32)
+            rgb = self.lut[np.minimum(codes, 127)]
+        elif mask is None or mask.all():
+            rgb = color.copy()
+        else:
+            codes = self.renderer.grid.view(np.uint32)
+            rgb = color.copy()
+            palette = ~mask
 
-        rgb = color.copy()
-        palette = ~mask
-        if not self.lut[ord(" ")].any():
-            palette &= codes != ord(" ")
-        rgb[palette] = self.lut[np.minimum(codes[palette], 127)]
-        return rgb
+            if not self.lut[ord(" ")].any():
+                palette &= codes != ord(" ")
+
+            rgb[palette] = self.lut[np.minimum(codes[palette], 127)]
+
+        apply_fog = getattr(self.renderer, "apply_fog", None)
+        return apply_fog(rgb) if apply_fog is not None else rgb
 
     def present(self):
         """

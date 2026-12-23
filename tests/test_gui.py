@@ -295,3 +295,29 @@ def test_set_relative_mouse_toggles_sdl_mode(window):
 
     mock_set.assert_any_call(sdl2.SDL_TRUE)
     mock_set.assert_any_call(sdl2.SDL_FALSE)
+
+def test_fog_applies_to_palette_pixels_and_preserves_hud(window):
+    from LiquidRed import Fog
+
+    renderer = window.renderer
+    renderer.clear_grid()
+    renderer.fog = Fog((180, 190, 210), near=10, far=100)
+
+    # A character pixel at depth 55.
+    renderer.grid[10, 10] = "@"
+    renderer.z_buffer[10, 10] = 55
+
+    # A HUD pixel at the same depth must not be fogged.
+    renderer.begin_overlay()
+    renderer.draw_rect(11, 10, 1, 1, (20, 40, 60))
+    renderer.z_buffer[10, 11] = 55
+
+    rgb = window.to_rgb()
+
+    expected_palette = window.lut[ord("@")].astype(float)
+    expected_palette = np.rint(
+        expected_palette * 0.5 + np.array([180, 190, 210]) * 0.5
+    ).astype(np.uint8)
+
+    np.testing.assert_array_equal(rgb[10, 10], expected_palette)
+    np.testing.assert_array_equal(rgb[10, 11], (20, 40, 60))

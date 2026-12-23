@@ -384,6 +384,7 @@ class Renderer:
         self.color = np.zeros((canvas_height, canvas_width, 3), dtype=np.uint8)
         self.color_mask = np.zeros(self.grid.shape, dtype=bool)
         self.overlay_mask = None
+        self.fog = None
 
     def clear_grid(self, background=None):
         """
@@ -606,6 +607,31 @@ class Renderer:
             if 0 <= center[0] < w and 0 <= center[1] < h:
                 paint(center + dot, rgb)
 
+    def apply_fog(self, rgb):
+        """Blend scene pixels toward the fog color using camera-space depth."""
+        if self.fog is None:
+            return rgb.copy()
+
+        result = rgb.copy()
+        visible = np.isfinite(self.z_buffer)
+
+        if self.overlay_mask is not None:
+            visible &= ~self.overlay_mask
+
+        if not visible.any():
+            return result
+
+        depths = self.z_buffer[visible]
+        factors = self.fog.factor(depths)[:, np.newaxis]
+
+        fog_color = self.fog.color.astype(float)
+        scene_color = result[visible].astype(float)
+
+        result[visible] = np.rint(
+            scene_color * (1.0 - factors) + fog_color * factors
+        ).clip(0, 255).astype(np.uint8)
+
+        return result
     def text_width(self, text, scale=1):
         """Return the pixel width of text rendered with the 3x5 font."""
         if not isinstance(text, str):
@@ -687,7 +713,7 @@ class Renderer:
             Independent ``uint8`` snapshot of shape ``(height, width, 3)``.
             Character-only draws have no RGB value of their own.
         """
-        return self.color.copy()
+        return self.apply_fog(self.color)
 
     def _rgb_rows(self, truecolor):
         """Yield luminance glyphs, optionally wrapped in 24-bit foreground escapes."""

@@ -28,6 +28,9 @@ dev = [
   "pytest",
   "ruff",
 ]
+fast = [
+  "numba>=0.67",
+]
 docs = [
   "sphinx",
   "sphinx-rtd-theme",

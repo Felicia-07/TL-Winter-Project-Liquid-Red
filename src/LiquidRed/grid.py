@@ -10,9 +10,104 @@ from typing import Any
 
 import numpy as np
 
+try:
+    from numba import njit
+except ImportError:
+    njit = None
+
 from .geometry import Point3d, compute_surface_normal, get_lambert_char, point_position_wrt_line
 from .light import Light
 from .transform import Transform, transform_normals, transform_points
+
+
+def _rasterize_triangles_kernel(
+    triangles,
+    colors,
+    z_buffer,
+    color_buffer,
+    color_mask,
+    overlay,
+    depth_test,
+):
+    """Rasterize projected RGB triangles directly into the render buffers."""
+    height, width = z_buffer.shape
+
+    for index in range(len(triangles)):
+        v1 = triangles[index, 0]
+        v2 = triangles[index, 1]
+        v3 = triangles[index, 2]
+
+        min_x = max(0, int(np.floor(min(v1[0], v2[0], v3[0]))))
+        max_x = min(width - 1, int(np.ceil(max(v1[0], v2[0], v3[0]))))
+        min_y = max(0, int(np.floor(min(v1[1], v2[1], v3[1]))))
+        max_y = min(height - 1, int(np.ceil(max(v1[1], v2[1], v3[1]))))
+
+        if min_x >= max_x or min_y >= max_y:
+            continue
+
+        area = (
+            (v3[0] - v1[0]) * (v2[1] - v1[1])
+            - (v3[1] - v1[1]) * (v2[0] - v1[0])
+        )
+
+        if area == 0.0:
+            continue
+
+        threshold = -1e-9 * area
+
+        inv_z3 = 1.0 / v3[2]
+        inv_z1 = (1.0 / v1[2] - inv_z3) / area
+        inv_z2 = (1.0 / v2[2] - inv_z3) / area
+
+        for y in range(min_y, max_y + 1):
+            for x in range(min_x, max_x + 1):
+                e1 = (
+                    (x - v2[0]) * (v3[1] - v2[1])
+                    - (y - v2[1]) * (v3[0] - v2[0])
+                )
+                e2 = (
+                    (x - v3[0]) * (v1[1] - v3[1])
+                    - (y - v3[1]) * (v1[0] - v3[0])
+                )
+                e3 = area - e1 - e2
+
+                if area > 0:
+                    inside = (
+                        e1 >= threshold
+                        and e2 >= threshold
+                        and e3 >= threshold
+                    )
+                else:
+                    inside = (
+                        e1 <= threshold
+                        and e2 <= threshold
+                        and e3 <= threshold
+                    )
+
+                if not inside:
+                    continue
+
+                if depth_test:
+                    if overlay:
+                        visible = True
+                    else:
+                        inv_z = e1 * inv_z1 + e2 * inv_z2 + inv_z3
+                        z = 1.0 / inv_z
+                        visible = z < z_buffer[y, x]
+
+                        if visible:
+                            z_buffer[y, x] = z
+                else:
+                    visible = True
+
+                if visible:
+                    color_buffer[y, x] = colors[index]
+                    color_mask[y, x] = True
+
+
+if njit is not None:
+    _rasterize_triangles_kernel = njit(cache=True)(_rasterize_triangles_kernel)
+
 
 # 3x5 bitmap font. Each string represents five rows of three pixels.
 _FONT_3X5 = {
@@ -1267,6 +1362,117 @@ class Renderer:
             depth_test=depth_test
         )
 
+    def draw_triangles(self, verts, colors, depth_test=True):
+        """
+        Rasterize a batch of RGB triangles.
+
+        Parameters
+        ----------
+        verts : ndarray, shape (N, 3, 3)
+            World-space XYZ coordinates for each triangle.
+        colors : ndarray, shape (N, 3)
+            RGB color for each triangle.
+        depth_test : bool, optional
+            Enable or disable z-buffer depth testing.
+        """
+        vertices = np.asarray(verts, dtype=float)
+        rgb = np.asarray(colors)
+
+        if vertices.ndim != 3 or vertices.shape[1:] != (3, 3):
+            raise ValueError("verts must have shape (N, 3, 3)")
+
+        if rgb.shape != (len(vertices), 3):
+            raise ValueError("colors must have shape (N, 3)")
+
+        if not np.issubdtype(rgb.dtype, np.number):
+            raise ValueError("colors must contain numeric RGB values")
+
+        if not np.isfinite(rgb).all() or np.any((rgb < 0) | (rgb > 255)):
+            raise ValueError("RGB values must be finite and between 0 and 255")
+
+        rgb = rgb.astype(np.uint8)
+
+        if len(vertices) == 0:
+            return
+
+        camera_vertices = self._world_to_camera_batch(
+            vertices.reshape(-1, 3)
+        ).reshape(-1, 3, 3)
+
+        near = self._near
+        finite = np.isfinite(camera_vertices).all(axis=(1, 2))
+        in_front = np.all(camera_vertices[:, :, 2] >= near, axis=1)
+        behind = np.all(camera_vertices[:, :, 2] <= near, axis=1)
+
+        # Keep projected triangles grouped by their original input index.
+        projected_by_index = [[] for _ in range(len(vertices))]
+
+        # Project all triangles entirely in front of the near plane at once.
+        front_indices = np.flatnonzero(finite & in_front)
+
+        if len(front_indices):
+            front_vertices = camera_vertices[front_indices].reshape(-1, 3)
+            projected = self._project_camera_batch(front_vertices)
+            projected = projected.reshape(-1, 3, 3)
+
+            for index, triangle in zip(
+                front_indices, projected, strict=False
+            ):
+                projected_by_index[index].append(triangle)
+
+        # Only triangles crossing the near plane need individual clipping.
+        crossing_indices = np.flatnonzero(finite & ~in_front & ~behind)
+
+        for index in crossing_indices:
+            triangle = camera_vertices[index]
+            points = tuple(Point3d(*point) for point in triangle)
+
+            clipped = clip_triangle_near(*points, near=near)
+
+            for clipped_triangle in clipped:
+                clipped_vertices = np.asarray(clipped_triangle, dtype=float)
+                projected = self._project_camera_batch(clipped_vertices)
+
+                if np.isfinite(projected).all():
+                    projected_by_index[index].append(projected)
+
+        # Flatten in original input order to preserve rasterization order.
+        projected_triangles = []
+        projected_colors = []
+
+        for index, triangles in enumerate(projected_by_index):
+            for triangle in triangles:
+                projected_triangles.append(triangle)
+                projected_colors.append(rgb[index])
+
+        if not projected_triangles:
+            return
+
+        triangle_batch = np.asarray(projected_triangles, dtype=float)
+        color_batch = np.asarray(projected_colors, dtype=np.uint8)
+
+        if njit is not None:
+            _rasterize_triangles_kernel(
+                triangle_batch,
+                color_batch,
+                self.z_buffer,
+                self.color,
+                self.color_mask,
+                self.overlay_mask is not None,
+                depth_test,
+            )
+        else:
+            for triangle, color in zip(
+                triangle_batch, color_batch, strict=False
+            ):
+                points = tuple(Point3d(*point) for point in triangle)
+
+                self._rasterize_triangle(
+                    *points,
+                    color=tuple(int(channel) for channel in color),
+                    depth_test=depth_test,
+                )
+
     def _mesh_is_outside_frustum(self, mesh, model_matrix, offset):
         """Return whether the mesh's bounding sphere is outside the view frustum."""
         if model_matrix is not None:
@@ -1446,7 +1652,7 @@ class Renderer:
         projected_points = [
             Point3d(*vertex) if is_valid else None
             for vertex, is_valid in zip(
-                projected_vertices, valid
+                projected_vertices, valid, strict=False
             )
         ]
 

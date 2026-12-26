@@ -65,14 +65,14 @@ def _to_local(x: float, z: float, box: OBB) -> tuple[float, float]:
     dz = z - box.z
     cos_a = math.cos(box.angle)
     sin_a = math.sin(box.angle)
-    return dx * cos_a + dz * sin_a, -dx * sin_a + dz * cos_a
+    return dx * cos_a - dz * sin_a, dx * sin_a + dz * cos_a
 
 
 def _to_world_direction(x: float, z: float, box: OBB) -> tuple[float, float]:
-    """Rotate a local-space direction into world coordinates."""
+    """Rotate a local-space direction into world coordinates using engine yaw."""
     cos_a = math.cos(box.angle)
     sin_a = math.sin(box.angle)
-    return x * cos_a - z * sin_a, x * sin_a + z * cos_a
+    return x * cos_a + z * sin_a, -x * sin_a + z * cos_a
 
 
 def _collide_circle_circle(a: Circle, b: Circle) -> Hit | None:
@@ -141,7 +141,7 @@ def _collide_circle_aabb(circle: Circle, box: AABB) -> Hit | None:
 def _obb_axes(box: OBB) -> tuple[tuple[float, float], tuple[float, float]]:
     cos_a = math.cos(box.angle)
     sin_a = math.sin(box.angle)
-    return (cos_a, sin_a), (-sin_a, cos_a)
+    return (cos_a, -sin_a), (sin_a, cos_a)
 
 
 def _collide_box_box(a: OBB, b: OBB) -> Hit | None:

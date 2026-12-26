@@ -57,7 +57,7 @@ def test_circle_obb_rotated(angle):
     distance = 2.2
     circle = Circle(
         distance * math.cos(angle),
-        distance * math.sin(angle),
+        -distance * math.sin(angle),
         0.5,
     )
 
@@ -66,7 +66,7 @@ def test_circle_obb_rotated(angle):
     assert hit is not None
     assert hit.depth == pytest.approx(0.3)
     assert hit.normal == pytest.approx(
-        (-math.cos(angle), -math.sin(angle))
+        (-math.cos(angle), math.sin(angle))
     )
 
 

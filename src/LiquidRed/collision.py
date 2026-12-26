@@ -145,7 +145,10 @@ def _obb_axes(box: OBB) -> tuple[tuple[float, float], tuple[float, float]]:
 
 
 def _collide_box_box(a: OBB, b: OBB) -> Hit | None:
-    axes = (*_obb_axes(a), *_obb_axes(b))
+    axes_a = _obb_axes(a)
+    axes_b = _obb_axes(b)
+    axes = (*axes_a, *axes_b)
+
     dx = b.x - a.x
     dz = b.z - a.z
     min_depth = math.inf
@@ -155,12 +158,16 @@ def _collide_box_box(a: OBB, b: OBB) -> Hit | None:
         center_distance = dx * axis_x + dz * axis_z
 
         radius_a = (
-            a.half_width * abs(axis_x * math.cos(a.angle) + axis_z * math.sin(a.angle))
-            + a.half_height * abs(-axis_x * math.sin(a.angle) + axis_z * math.cos(a.angle))
+            a.half_width
+            * abs(axis_x * axes_a[0][0] + axis_z * axes_a[0][1])
+            + a.half_height
+            * abs(axis_x * axes_a[1][0] + axis_z * axes_a[1][1])
         )
         radius_b = (
-            b.half_width * abs(axis_x * math.cos(b.angle) + axis_z * math.sin(b.angle))
-            + b.half_height * abs(-axis_x * math.sin(b.angle) + axis_z * math.cos(b.angle))
+            b.half_width
+            * abs(axis_x * axes_b[0][0] + axis_z * axes_b[0][1])
+            + b.half_height
+            * abs(axis_x * axes_b[1][0] + axis_z * axes_b[1][1])
         )
 
         overlap = radius_a + radius_b - abs(center_distance)

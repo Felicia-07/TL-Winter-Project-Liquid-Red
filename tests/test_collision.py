@@ -87,6 +87,25 @@ def test_obb_obb_rotated_collision():
     assert collide(a, b) is not None
 
 
+def test_obb_obb_projection_radii_follow_engine_yaw():
+    angle = math.pi / 4
+    distance = 3.0
+
+    a = OBB(0.0, 0.0, 2.0, 0.5, angle)
+    b = OBB(
+        distance * math.cos(angle),
+        -distance * math.sin(angle),
+        2.0,
+        0.5,
+        angle,
+    )
+
+    hit = collide(a, b)
+
+    assert hit is not None
+    assert hit.depth == pytest.approx(1.0)
+
+
 def test_obb_collision_symmetry():
     a = OBB(0.0, 0.0, 2.0, 1.0, math.pi / 4)
     b = OBB(1.0, 0.0, 2.0, 1.0, 0.0)
